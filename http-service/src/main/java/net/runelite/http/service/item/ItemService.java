@@ -109,11 +109,13 @@ public class ItemService
 			Query query = con.createQuery(
 				"SELECT item_max_times.item, items.name, item_max_times.time," +
 					"  prices.price, prices.fetched_time," +
-					"  wprices_osrs.high, wprices_osrs.low" +
+					"  wprices_osrs.high, wprices_osrs.low," +
+					"  wprices_hcm.high as hcm_high, wprices_hcm.low as hcm_low " +
 					"  FROM (SELECT item, max(time) as time FROM prices GROUP BY item) item_max_times" +
 					"  JOIN prices ON item_max_times.item=prices.item AND item_max_times.time=prices.time" +
 					"  JOIN items ON item_max_times.item=items.id" +
-					"  LEFT JOIN wiki_prices2 wprices_osrs ON item_max_times.item=wprices_osrs.item_id AND wprices_osrs.gamemode = 'OSRS'"
+					"  LEFT JOIN wiki_prices2 wprices_osrs ON item_max_times.item=wprices_osrs.item_id AND wprices_osrs.gamemode = 'OSRS'" +
+					"  LEFT JOIN wiki_prices2 wprices_hcm  ON item_max_times.item=wprices_hcm.item_id AND wprices_hcm.gamemode = 'HCM'"
 			);
 			return query.executeAndFetch(PriceEntry.class);
 		}

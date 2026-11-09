@@ -37,4 +37,6 @@ class PriceEntry
 	private Instant fetched_time;
 	private long high; // wiki high
 	private long low;  // wiki low
+	private long hcm_high;
+	private long hcm_low;
 }

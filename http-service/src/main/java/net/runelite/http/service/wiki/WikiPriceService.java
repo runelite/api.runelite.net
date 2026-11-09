@@ -27,6 +27,7 @@ package net.runelite.http.service.wiki;
 
 import com.google.gson.JsonSyntaxException;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.http.api.RuneLiteAPI;
@@ -48,7 +49,7 @@ import org.sql2o.Sql2o;
 public class WikiPriceService
 {
 	private static final String CREATE = "CREATE TABLE IF NOT EXISTS `wiki_prices2` (\n" +
-		"  `gamemode` enum('OSRS', 'FSW'),\n" +
+		"  `gamemode` enum('OSRS', 'FSW', 'HCM'),\n" +
 		"  `item_id` int(11) NOT NULL,\n" +
 		"  `high` bigint(11) NOT NULL,\n" +
 		"  `highTime` int(11) NOT NULL,\n" +
@@ -61,17 +62,20 @@ public class WikiPriceService
 	private final Sql2o sql2o;
 	private final OkHttpClient okHttpClient;
 	private final HttpUrl wikiUrl;
+	private final HttpUrl hcmUrl;
 
 	@Autowired
 	public WikiPriceService(
 		@Qualifier("Runelite SQL2O") Sql2o sql2o,
 		OkHttpClient okHttpClient,
-		@Value("${runelite.wiki.url}") String url
+		@Value("${runelite.wiki.url}") String url,
+		@Value("${runelite.wiki.hcmUrl}") String hcmUrl
 	)
 	{
 		this.sql2o = sql2o;
 		this.okHttpClient = okHttpClient;
 		this.wikiUrl = HttpUrl.get(url);
+		this.hcmUrl = HttpUrl.get(hcmUrl);
 
 		try (Connection con = sql2o.open())
 		{
@@ -86,6 +90,16 @@ public class WikiPriceService
 		{
 			PriceResult summary = getPrices(wikiUrl);
 			insertPrices("OSRS", summary);
+		}
+		catch (IOException e)
+		{
+			log.warn("Error while updating wiki prices", e);
+		}
+
+		try
+		{
+			PriceResult summary = getPrices(hcmUrl);
+			insertPrices("HCM", summary);
 		}
 		catch (IOException e)
 		{
@@ -136,7 +150,8 @@ public class WikiPriceService
 				throw new IOException("Error retrieving prices: " + responseOk.message());
 			}
 
-			return RuneLiteAPI.GSON.fromJson(responseOk.body().string(), PriceResult.class);
+			var in = responseOk.body().byteStream();
+			return RuneLiteAPI.GSON.fromJson(new InputStreamReader(in), PriceResult.class);
 		}
 		catch (JsonSyntaxException ex)
 		{

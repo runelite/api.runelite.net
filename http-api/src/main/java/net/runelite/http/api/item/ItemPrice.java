@@ -33,4 +33,5 @@ public class ItemPrice
 	private String name;
 	private long price;
 	private long wikiPrice;
+	private long wikiPriceHcm;
 }

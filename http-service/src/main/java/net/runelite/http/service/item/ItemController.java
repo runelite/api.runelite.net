@@ -87,6 +87,7 @@ public class ItemController
 				itemPrice.setName(priceEntry.getName());
 				itemPrice.setPrice(priceEntry.getPrice());
 				itemPrice.setWikiPrice(computeWikiPrice(priceEntry.getLow(), priceEntry.getHigh()));
+				itemPrice.setWikiPriceHcm(computeWikiPrice(priceEntry.getHcm_low(), priceEntry.getHcm_high()));
 				return itemPrice;
 			})
 			.toArray(ItemPrice[]::new));
