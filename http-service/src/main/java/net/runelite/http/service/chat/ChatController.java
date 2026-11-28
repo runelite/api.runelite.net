@@ -26,14 +26,18 @@ package net.runelite.http.service.chat;
 
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
+import com.google.common.collect.ImmutableMap;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import net.runelite.http.api.chat.Duels;
-import net.runelite.http.api.chat.LayoutRoom;
-import net.runelite.http.api.chat.Task;
+import net.runelite.http.api.RuneLiteAPI;
 import net.runelite.http.service.util.exception.NotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -43,6 +47,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/chat")
@@ -53,13 +58,38 @@ public class ChatController
 	private static final int MAX_LAYOUT_ROOMS = 16;
 	private static final int MAX_PETS = 256;
 
-	private final Cache<KillCountKey, Integer> killCountCache = CacheBuilder.newBuilder()
-		.expireAfterWrite(2, TimeUnit.MINUTES)
-		.maximumSize(128L)
-		.build();
+	@lombok.Value
+	private static class CacheKey
+	{
+		String player;
+		String key;
+	}
+
+	private final ChatService chatService;
+	private final int cacheTtl;
+	private final Cache<CacheKey, Map<String, Object>> cache;
+	private final Cache<CacheKey, Integer> killCountCache;
+	private final int maxValueSize;
 
 	@Autowired
-	private ChatService chatService;
+	public ChatController(
+		ChatService chatService,
+		@Value("${chat.cache.ttl:120}") int cacheTtl,
+		@Value("${chat.maxvaluesize:1024}") int maxValueSize
+	)
+	{
+		this.chatService = chatService;
+		this.cacheTtl = cacheTtl;
+		this.cache = CacheBuilder.newBuilder()
+			.expireAfterWrite(cacheTtl, TimeUnit.SECONDS)
+			.maximumSize(128L)
+			.build();
+		this.killCountCache = CacheBuilder.newBuilder()
+			.expireAfterWrite(cacheTtl, TimeUnit.SECONDS)
+			.maximumSize(128L)
+			.build();
+		this.maxValueSize = maxValueSize;
+	}
 
 	@PostMapping("/kc")
 	public void submitKc(@RequestParam String name, @RequestParam String boss, @RequestParam int kc)
@@ -69,20 +99,21 @@ public class ChatController
 			return;
 		}
 
-		chatService.setKc(name, boss, kc);
-		killCountCache.put(new KillCountKey(name, boss), kc);
+		chatService.set(name, "kc." + boss, ImmutableMap.of("kc", kc));
+		killCountCache.put(new CacheKey(name, boss), kc);
 	}
 
 	@GetMapping("/kc")
 	public int getKc(@RequestParam String name, @RequestParam String boss)
 	{
-		Integer kc = killCountCache.getIfPresent(new KillCountKey(name, boss));
+		Integer kc = killCountCache.getIfPresent(new CacheKey(name, boss));
 		if (kc == null)
 		{
-			kc = chatService.getKc(name, boss);
+			Map<String, Object> value = chatService.get(name, "kc." + boss);
+			kc = value == null ? null : ((Number) value.get("kc")).intValue();
 			if (kc != null)
 			{
-				killCountCache.put(new KillCountKey(name, boss), kc);
+				killCountCache.put(new CacheKey(name, boss), kc);
 			}
 		}
 
@@ -101,13 +132,14 @@ public class ChatController
 			return;
 		}
 
-		chatService.setQp(name, qp);
+		chatService.set(name, "qp", ImmutableMap.of("qp", qp));
 	}
 
 	@GetMapping("/qp")
 	public int getQp(@RequestParam String name)
 	{
-		Integer kc = chatService.getQp(name);
+		Map<String, Object> value = chatService.get(name, "qp");
+		Integer kc = value == null ? null : ((Number) value.get("qp")).intValue();
 		if (kc == null)
 		{
 			throw new NotFoundException();
@@ -123,13 +155,14 @@ public class ChatController
 			return;
 		}
 
-		chatService.setGc(name, gc);
+		chatService.set(name, "gc", ImmutableMap.of("gc", gc));
 	}
 
 	@GetMapping("/gc")
 	public int getKc(@RequestParam String name)
 	{
-		Integer gc = chatService.getGc(name);
+		Map<String, Object> value = chatService.get(name, "gc");
+		Integer gc = value == null ? null : ((Number) value.get("gc")).intValue();
 		if (gc == null)
 		{
 			throw new NotFoundException();
@@ -155,18 +188,28 @@ public class ChatController
 		task.setInitialAmount(initialAmount);
 		task.setLocation(location);
 
-		chatService.setTask(name, task);
+		chatService.set(name, "task", ImmutableMap.of(
+			"task", task.getTask(),
+			"amount", task.getAmount(),
+			"initialAmount", task.getInitialAmount(),
+			"location", task.getLocation()));
 	}
 
 	@GetMapping("/task")
 	public ResponseEntity<Task> getTask(@RequestParam String name)
 	{
-		Task task = chatService.getTask(name);
-		if (task == null)
+		Map<String, Object> value = chatService.get(name, "task");
+		if (value == null)
 		{
 			return ResponseEntity.status(HttpStatus.NOT_FOUND)
 				.build();
 		}
+
+		Task task = new Task();
+		task.setTask((String) value.get("task"));
+		task.setAmount(((Number) value.get("amount")).intValue());
+		task.setInitialAmount(((Number) value.get("initialAmount")).intValue());
+		task.setLocation((String) value.get("location"));
 
 		return ResponseEntity.ok()
 			.cacheControl(CacheControl.maxAge(2, TimeUnit.MINUTES).cachePublic())
@@ -181,13 +224,14 @@ public class ChatController
 			return;
 		}
 
-		chatService.setPb(name, boss, pb);
+		chatService.set(name, "pb." + boss, ImmutableMap.of("pb", pb));
 	}
 
 	@GetMapping("/pb")
 	public double getPb(@RequestParam String name, @RequestParam String boss)
 	{
-		Double pb = chatService.getPb(name, boss);
+		Map<String, Object> value = chatService.get(name, "pb." + boss);
+		Double pb = value == null ? null : ((Number) value.get("pb")).doubleValue();
 		if (pb == null)
 		{
 			throw new NotFoundException();
@@ -197,31 +241,35 @@ public class ChatController
 
 	@PostMapping("/duels")
 	public void submitDuels(@RequestParam String name, @RequestParam int wins,
-		@RequestParam int losses,
-		@RequestParam int winningStreak, @RequestParam int losingStreak)
+							@RequestParam int losses,
+							@RequestParam int winningStreak, @RequestParam int losingStreak)
 	{
 		if (wins < 0 || losses < 0 || winningStreak < 0 || losingStreak < 0)
 		{
 			return;
 		}
 
-		Duels duels = new Duels();
-		duels.setWins(wins);
-		duels.setLosses(losses);
-		duels.setWinningStreak(winningStreak);
-		duels.setLosingStreak(losingStreak);
-
-		chatService.setDuels(name, duels);
+		chatService.set(name, "duels", ImmutableMap.of(
+			"wins", wins,
+			"losses", losses,
+			"winningStreak", winningStreak,
+			"losingStreak", losingStreak));
 	}
 
 	@GetMapping("/duels")
 	public Duels getDuels(@RequestParam String name)
 	{
-		Duels duels = chatService.getDuels(name);
-		if (duels == null)
+		Map<String, Object> value = chatService.get(name, "duels");
+		if (value == null)
 		{
 			throw new NotFoundException();
 		}
+
+		Duels duels = new Duels();
+		duels.setWins(((Number) value.get("wins")).intValue());
+		duels.setLosses(((Number) value.get("losses")).intValue());
+		duels.setWinningStreak(((Number) value.get("winningStreak")).intValue());
+		duels.setLosingStreak(((Number) value.get("losingStreak")).intValue());
 		return duels;
 	}
 
@@ -233,20 +281,25 @@ public class ChatController
 			return;
 		}
 
-		chatService.setLayout(name, rooms);
+		chatService.set(name, "layout", ImmutableMap.of("layout", Arrays.stream(rooms)
+			.map(Enum::name)
+			.toArray(String[]::new)));
 	}
 
 	@GetMapping("/layout")
 	public LayoutRoom[] getLayout(@RequestParam String name)
 	{
-		LayoutRoom[] layout = chatService.getLayout(name);
+		Map<String, Object> value = chatService.get(name, "layout");
 
-		if (layout == null)
+		if (value == null)
 		{
 			throw new NotFoundException();
 		}
 
-		return layout;
+		return ((List<?>) value.get("layout")).stream()
+			.map(Object::toString)
+			.map(LayoutRoom::valueOf)
+			.toArray(LayoutRoom[]::new);
 	}
 
 	@PostMapping("/pets")
@@ -257,18 +310,91 @@ public class ChatController
 			return;
 		}
 
-		chatService.setPetList(name, petList);
+		chatService.set(name, "pets", ImmutableMap.of("pets", petList));
 	}
 
 	@GetMapping("/pets")
 	public int[] getPetList(@RequestParam String name)
 	{
-		int[] petList = chatService.getPetList(name);
-		if (petList == null)
+		Map<String, Object> value = chatService.get(name, "pets");
+		if (value == null)
 		{
 			throw new NotFoundException();
 		}
 
-		return petList;
+		return ((List<?>) value.get("pets")).stream()
+			.mapToInt(item -> ((Number) item).intValue())
+			.toArray();
+	}
+
+	@PostMapping("/submit")
+	public void submit(
+		@RequestParam String player,
+		@RequestParam String key,
+		@RequestBody Map<String, Object> value
+	)
+	{
+		for (Object item : value.values())
+		{
+			if (!isValidValue(item))
+			{
+				throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nested objects are not allowed");
+			}
+		}
+
+		int size = RuneLiteAPI.GSON.toJson(value).getBytes(StandardCharsets.UTF_8).length;
+		if (size > maxValueSize)
+		{
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Value exceeds maximum size");
+		}
+
+		chatService.set(player, key, value);
+	}
+
+	private static boolean isValidValue(Object value)
+	{
+		if (isScalarValue(value))
+		{
+			return true;
+		}
+
+		if (value instanceof List)
+		{
+			return ((List<?>) value).stream().allMatch(ChatController::isScalarValue);
+		}
+
+		return false;
+	}
+
+	private static boolean isScalarValue(Object value)
+	{
+		return value == null || value instanceof String || value instanceof Number || value instanceof Boolean;
+	}
+
+	@GetMapping("/get")
+	public ResponseEntity<Map<String, Object>> get(
+		@RequestParam String player,
+		@RequestParam String key
+	)
+	{
+		var value = cache.getIfPresent(new CacheKey(player, key));
+		if (value == null)
+		{
+			value = chatService.get(player, key);
+			if (value != null)
+			{
+				cache.put(new CacheKey(player, key), value);
+			}
+		}
+
+		if (value == null)
+		{
+			return ResponseEntity.status(HttpStatus.NOT_FOUND)
+				.build();
+		}
+
+		return ResponseEntity.ok()
+			.cacheControl(CacheControl.maxAge(cacheTtl, TimeUnit.SECONDS).cachePublic())
+			.body(value);
 	}
 }

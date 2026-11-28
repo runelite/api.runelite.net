@@ -37,7 +37,6 @@ import okhttp3.OkHttpClient;
 public class RuneLiteAPI
 {
 	public static final String RUNELITE_AUTH = "RUNELITE-AUTH";
-	public static final String RUNELITE_MACHINEID = "RUNELITE-MACHINEID";
 
 	@Deprecated
 	public static OkHttpClient CLIENT;

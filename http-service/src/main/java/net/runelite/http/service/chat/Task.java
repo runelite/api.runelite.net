@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, Adam <Adam@sigterm.info>
+ * Copyright (c) 2019, Adam <Adam@sigterm.info>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -24,11 +24,13 @@
  */
 package net.runelite.http.service.chat;
 
-import lombok.Value;
+import lombok.Data;
 
-@Value
-class KillCountKey
+@Data
+public class Task
 {
-	private String username;
-	private String boss;
+	private String task;
+	private int amount;
+	private int initialAmount;
+	private String location;
 }
